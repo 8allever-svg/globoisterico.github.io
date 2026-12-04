@@ -10,7 +10,7 @@
     { name: 'Quadrato 24 cm', w: 680, h: 680 }
   ];
   var DEFAULTS = { title: 'Album di famiglia', subtitle: 'Catalogo delle fotografie', titleFont: 'Playfair Display',
-    bodyFont: 'Lora', perPage: 2, format: 0 };
+    bodyFont: 'Lora', perPage: 2, format: 0, auto: true };
 
   var lib = { albums: [], settings: Object.assign({}, DEFAULTS) };
   var cur = 0, selPhoto = -1, db, urls = {};
@@ -133,6 +133,8 @@
     $('#s-title').value = s.title; $('#s-subtitle').value = s.subtitle;
     $('#s-titleFont').value = s.titleFont; $('#s-bodyFont').value = s.bodyFont;
     $('#s-format').value = s.format; $('#s-perPage').value = s.perPage;
+    $('#s-auto').checked = !!s.auto;
+    $('#s-auto').onchange = function () { lib.settings.auto = $('#s-auto').checked; saveLib(); };
     ['title', 'subtitle', 'titleFont', 'bodyFont', 'format', 'perPage'].forEach(function (k) {
       $('#s-' + k).onchange = $('#s-' + k).oninput = function () {
         var v = $('#s-' + k).value;
@@ -171,14 +173,15 @@
     return c;
   }
 
+  // Restituisce { corners, score } in coordinate dell'immagine intera, oppure null.
   function detectCorners(canvas) {
-    var s = Math.min(1, 320 / Math.max(canvas.width, canvas.height));
+    var s = Math.min(1, 400 / Math.max(canvas.width, canvas.height));
     var small = makeCanvas(Math.max(1, Math.round(canvas.width * s)), Math.max(1, Math.round(canvas.height * s)));
     small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
     var d = small.getContext('2d').getImageData(0, 0, small.width, small.height);
-    var q = Core.detectQuad(d.data, d.width, d.height);
-    if (!q) return null;
-    return q.map(function (p) { return { x: p.x / s, y: p.y / s }; });
+    var r = Core.detectBest(d.data, d.width, d.height);
+    if (!r) return null;
+    return { score: r.score, corners: r.corners.map(function (p) { return { x: p.x / s, y: p.y / s }; }) };
   }
 
   function defaultCorners(c) {
@@ -251,7 +254,9 @@
     };
     c.onpointerup = function () { if (ed.drag >= 0) { ed.drag = -1; updatePreview(); } };
     $('#ed-detect').onclick = function () {
-      ed.corners = detectCorners(ed.src) || defaultCorners(ed.src);
+      var f = detectCorners(ed.src);
+      ed.corners = f ? f.corners : defaultCorners(ed.src);
+      if (!f) toast('Angoli non rilevati: posizionali a mano.');
       drawEditor(); updatePreview();
     };
     $('#ed-rotl').onclick = function () { ed.turns--; updatePreview(); };
@@ -279,7 +284,7 @@
       ed.src = srcCanvas; ed.data = srcCanvas.getContext('2d').getImageData(0, 0, srcCanvas.width, srcCanvas.height);
       ed.resolve = resolve; ed.turns = 0;
       var found = detectCorners(srcCanvas);
-      ed.corners = found || defaultCorners(srcCanvas);
+      ed.corners = found ? found.corners : defaultCorners(srcCanvas);
       $('#ed-title').textContent = title;
       $('#ed-note').textContent = found ? 'Angoli rilevati: controllali.' : 'Angoli non rilevati: posizionali a mano.';
       $('#ed-faces').hidden = !('FaceDetector' in window);
@@ -289,13 +294,10 @@
     });
   }
 
-  // Prova le 4 rotazioni e tiene quella con più volti riconosciuti. Senza volti non ruota.
-  function autoOrient(silent) {
-    if (!('FaceDetector' in window)) { if (!silent) toast('Il rilevamento volti non è disponibile in questo browser: usa ↺ ↻.'); return Promise.resolve(); }
-    var base = finalImage(700);
-    if (!base) return Promise.resolve();
-    var det = new FaceDetector({ fastMode: true, maxDetectedFaces: 10 }), counts = [];
-    var chain = Promise.resolve();
+  // Prova le 4 rotazioni e restituisce quella con più volti riconosciuti (0 se nessuno).
+  function bestTurns(base) {
+    if (!('FaceDetector' in window)) return Promise.resolve(0);
+    var det = new FaceDetector({ fastMode: true, maxDetectedFaces: 10 }), counts = [], chain = Promise.resolve();
     [0, 1, 2, 3].forEach(function (t) {
       chain = chain.then(function () {
         return det.detect(rotateCanvas(base, t)).then(function (f) { counts[t] = f.length; }, function () { counts[t] = 0; });
@@ -304,30 +306,61 @@
     return chain.then(function () {
       var best = 0;
       for (var t = 1; t < 4; t++) if (counts[t] > counts[best]) best = t;
-      if (counts[best] > 0) { ed.turns += best; updatePreview(); }
+      return counts[best] > 0 ? best : 0;
+    });
+  }
+
+  function autoOrient(silent) {
+    if (!('FaceDetector' in window)) { if (!silent) toast('Il rilevamento volti non è disponibile in questo browser: usa ↺ ↻.'); return Promise.resolve(); }
+    var base = finalImage(700);
+    if (!base) return Promise.resolve();
+    return bestTurns(base).then(function (t) {
+      if (t) { ed.turns += t; updatePreview(); }
       else if (!silent) toast('Nessun volto trovato: usa ↺ ↻.');
     });
   }
 
+  // Modalità automatica: se gli angoli sono affidabili ritaglia e orienta senza aprire l'editor.
+  function autoProcess(canvas) {
+    var found = detectCorners(canvas);
+    if (!found || found.score < 0.9) return Promise.resolve(null);
+    var data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    var warped = warpCanvas(canvas, data, found.corners, 2200);
+    if (!warped) return Promise.resolve(null);
+    var small = warpCanvas(canvas, data, found.corners, 700);
+    return bestTurns(small).then(function (t) { return rotateCanvas(warped, t); });
+  }
+
+  function saveResult(a, out) {
+    return new Promise(function (r) { out.toBlob(r, 'image/jpeg', 0.9); }).then(function (blob) {
+      var id = uid();
+      return tx('photos', 'readwrite', function (s) { return s.put(blob, id); }).then(function () {
+        a.photos.push({ id: id }); return saveLib();
+      }).then(render);
+    });
+  }
+
   function addPhotos(files) {
-    var a = album(), n = files.length, i = 0;
+    var a = album(), n = files.length, i = 0, auto = !!lib.settings.auto, manual = 0;
     function next() {
-      if (i >= n) return Promise.resolve();
+      if (i >= n) {
+        if (auto && manual) toast(manual + ' foto da controllare a mano: gli angoli non erano abbastanza sicuri.');
+        return Promise.resolve();
+      }
       var f = files[i++], idx = i;
       return createImageBitmap(f, { imageOrientation: 'from-image' }).catch(function () { return createImageBitmap(f); })
         .then(function (bmp) {
           var c = fitCanvas(bmp, 2400);
-          return openEditor(c, 'Foto ' + idx + ' di ' + n + ' — ' + f.name);
-        }, function () { toast(f.name + ': formato non supportato (usa JPEG o PNG, non HEIC).'); return null; })
-        .then(function (out) {
-          if (!out) return null;
-          return new Promise(function (r) { out.toBlob(r, 'image/jpeg', 0.9); }).then(function (blob) {
-            var id = uid();
-            return tx('photos', 'readwrite', function (s) { return s.put(blob, id); }).then(function () {
-              a.photos.push({ id: id }); return saveLib();
-            }).then(render);
+          if (!auto) return openEditor(c, 'Foto ' + idx + ' di ' + n + ' — ' + f.name);
+          $('#album-title').textContent = 'Elaboro foto ' + idx + ' di ' + n + '…';
+          return new Promise(function (r) { setTimeout(r, 20); }).then(function () { return autoProcess(c); }).then(function (res) {
+            if (res) return res;
+            manual++;
+            return openEditor(c, 'Da controllare — ' + f.name);
           });
-        }).then(next);
+        }, function () { toast(f.name + ': formato non supportato (usa JPEG o PNG, non HEIC).'); return null; })
+        .then(function (out) { return out ? saveResult(a, out) : null; })
+        .then(next);
     }
     return next();
   }

@@ -73,15 +73,10 @@
     return out;
   }
 
-  // Trova il quadrilatero della foto stampata: separa sfondo e foto con la soglia di Otsu
-  // e prende gli estremi della componente più grande. Restituisce null se non è affidabile.
-  function detectQuad(rgba, w, h) {
-    var n = w * h, gray = new Uint8Array(n), hist = new Array(256).fill(0), i;
-    for (i = 0; i < n; i++) {
-      var g = Math.round(0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2]);
-      gray[i] = g; hist[g]++;
-    }
-    var sum = 0; for (i = 0; i < 256; i++) sum += i * hist[i];
+  function otsu(vals, n) {
+    var hist = new Array(256).fill(0), i, sum = 0;
+    for (i = 0; i < n; i++) hist[vals[i]]++;
+    for (i = 0; i < 256; i++) sum += i * hist[i];
     var wb = 0, sb = 0, best = -1, thr = 128;
     for (i = 0; i < 256; i++) {
       wb += hist[i]; if (!wb) continue;
@@ -90,27 +85,63 @@
       var mb = sb / wb, mf = (sum - sb) / wf, v = wb * wf * (mb - mf) * (mb - mf);
       if (v > best) { best = v; thr = i; }
     }
-    var mask = new Uint8Array(n), borderHigh = 0, borderCount = 0;
-    for (i = 0; i < n; i++) mask[i] = gray[i] > thr ? 1 : 0;
-    for (var x = 0; x < w; x++) { borderHigh += mask[x] + mask[(h - 1) * w + x]; borderCount += 2; }
-    for (var y = 0; y < h; y++) { borderHigh += mask[y * w] + mask[y * w + w - 1]; borderCount += 2; }
-    var fg = borderHigh / borderCount > 0.5 ? 0 : 1;
-    var seen = new Uint8Array(n), bestPix = null, stack = [];
-    for (i = 0; i < n; i++) {
-      if (seen[i] || mask[i] !== fg) continue;
-      var pix = [];
-      stack.push(i); seen[i] = 1;
-      while (stack.length) {
-        var p = stack.pop(); pix.push(p);
-        var px = p % w, py = (p - px) / w;
-        if (px > 0 && !seen[p - 1] && mask[p - 1] === fg) { seen[p - 1] = 1; stack.push(p - 1); }
-        if (px < w - 1 && !seen[p + 1] && mask[p + 1] === fg) { seen[p + 1] = 1; stack.push(p + 1); }
-        if (py > 0 && !seen[p - w] && mask[p - w] === fg) { seen[p - w] = 1; stack.push(p - w); }
-        if (py < h - 1 && !seen[p + w] && mask[p + w] === fg) { seen[p + w] = 1; stack.push(p + w); }
+    return thr;
+  }
+
+  function blur3(src, w, h) {
+    var out = new Uint8Array(w * h);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var s = 0, c = 0;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var xx = x + dx, yy = y + dy;
+          if (xx >= 0 && yy >= 0 && xx < w && yy < h) { s += src[yy * w + xx]; c++; }
+        }
+        out[y * w + x] = s / c;
       }
+    }
+    return out;
+  }
+
+  function median(arr) { var a = arr.slice().sort(function (p, q) { return p - q; }); return a[a.length >> 1]; }
+
+  // Pixel raggiungibili da `seeds` attraverso pixel con mask === value (4 vicini).
+  function flood(mask, w, h, seeds, value, seen) {
+    var stack = [], pix = [], k;
+    for (k = 0; k < seeds.length; k++) if (!seen[seeds[k]] && mask[seeds[k]] === value) { seen[seeds[k]] = 1; stack.push(seeds[k]); }
+    while (stack.length) {
+      var p = stack.pop(); pix.push(p);
+      var px = p % w;
+      if (px > 0 && !seen[p - 1] && mask[p - 1] === value) { seen[p - 1] = 1; stack.push(p - 1); }
+      if (px < w - 1 && !seen[p + 1] && mask[p + 1] === value) { seen[p + 1] = 1; stack.push(p + 1); }
+      if (p >= w && !seen[p - w] && mask[p - w] === value) { seen[p - w] = 1; stack.push(p - w); }
+      if (p < w * (h - 1) && !seen[p + w] && mask[p + w] === value) { seen[p + w] = 1; stack.push(p + w); }
+    }
+    return pix;
+  }
+
+  function borderIndices(w, h) {
+    var b = [], x, y;
+    for (x = 0; x < w; x++) { b.push(x); b.push((h - 1) * w + x); }
+    for (y = 1; y < h - 1; y++) { b.push(y * w); b.push(y * w + w - 1); }
+    return b;
+  }
+
+  // Dato un mask (1 = candidato foto) riempie i buchi, prende la componente più grande
+  // e ne ricava il quadrilatero con un punteggio: area della componente / area del quadrilatero.
+  function analyse(mask, w, h) {
+    var n = w * h, i, border = borderIndices(w, h);
+    var reach = new Uint8Array(n);
+    flood(mask, w, h, border, 0, reach);
+    var fg = new Uint8Array(n);
+    for (i = 0; i < n; i++) fg[i] = reach[i] ? 0 : 1;
+    var seen = new Uint8Array(n), bestPix = null;
+    for (i = 0; i < n; i++) {
+      if (seen[i] || !fg[i]) continue;
+      var pix = flood(fg, w, h, [i], 1, seen);
       if (!bestPix || pix.length > bestPix.length) bestPix = pix;
     }
-    if (!bestPix || bestPix.length < n * 0.1 || bestPix.length > n * 0.97) return null;
+    if (!bestPix || bestPix.length < n * 0.08 || bestPix.length > n * 0.97) return null;
     var tl, tr, br, bl, sTL = 1e9, sBR = -1e9, dTR = -1e9, dBL = 1e9;
     for (i = 0; i < bestPix.length; i++) {
       var q = bestPix[i], qx = q % w, qy = (q - qx) / w, s = qx + qy, d = qx - qy;
@@ -119,7 +150,43 @@
       if (d > dTR) { dTR = d; tr = { x: qx, y: qy }; }
       if (d < dBL) { dBL = d; bl = { x: qx, y: qy }; }
     }
-    return [tl, tr, br, bl];
+    var c = [tl, tr, br, bl], area = 0;
+    for (i = 0; i < 4; i++) { var a = c[i], b = c[(i + 1) % 4]; area += a.x * b.y - b.x * a.y; }
+    area = Math.abs(area) / 2;
+    if (area < 1) return null;
+    return { corners: c, score: Math.min(1, bestPix.length / area) };
+  }
+
+  // Cerca la foto con due metodi (luminosità e distanza di colore dallo sfondo) e tiene il
+  // risultato più "rettangolare". Restituisce { corners, score } oppure null.
+  function detectBest(rgba, w, h) {
+    var n = w * h, i, gray = new Uint8Array(n);
+    for (i = 0; i < n; i++) gray[i] = Math.round(0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2]);
+    gray = blur3(gray, w, h);
+    var border = borderIndices(w, h), cand = [];
+
+    var thr = otsu(gray, n), maskA = new Uint8Array(n), high = 0;
+    for (i = 0; i < n; i++) maskA[i] = gray[i] > thr ? 1 : 0;
+    for (i = 0; i < border.length; i++) high += maskA[border[i]];
+    if (high / border.length > 0.5) for (i = 0; i < n; i++) maskA[i] = 1 - maskA[i];
+    cand.push(maskA);
+
+    var bg = [0, 0, 0], ch, dist = new Uint8Array(n);
+    for (ch = 0; ch < 3; ch++) bg[ch] = median(border.map(function (p) { return rgba[p * 4 + ch]; }));
+    for (i = 0; i < n; i++) {
+      dist[i] = Math.min(255, Math.max(Math.abs(rgba[i * 4] - bg[0]), Math.abs(rgba[i * 4 + 1] - bg[1]), Math.abs(rgba[i * 4 + 2] - bg[2])) * 2);
+    }
+    dist = blur3(dist, w, h);
+    var thrB = Math.max(otsu(dist, n), 20), maskB = new Uint8Array(n);
+    for (i = 0; i < n; i++) maskB[i] = dist[i] > thrB ? 1 : 0;
+    cand.push(maskB);
+
+    var best = null;
+    cand.forEach(function (m) {
+      var r = analyse(m, w, h);
+      if (r && (!best || r.score > best.score)) best = r;
+    });
+    return best && best.score >= 0.75 ? best : null;
   }
 
   // pages: [{wPt, hPt, imgW, imgH, jpeg: Uint8Array}]
@@ -158,7 +225,7 @@
     return out;
   }
 
-  var api = { homography: homography, outputSize: outputSize, warp: warp, detectQuad: detectQuad, buildPDF: buildPDF };
+  var api = { homography: homography, outputSize: outputSize, warp: warp, detectBest: detectBest, buildPDF: buildPDF };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);
