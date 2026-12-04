@@ -1,10 +1,12 @@
 import Cocoa
 
-final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate,
+    NSCollectionViewDataSource, NSCollectionViewDelegate {
     let lib = Library.shared
     var window: NSWindow!
     let albumsTable = NSTableView()
-    let photosTable = NSTableView()
+    let collectionView = NSCollectionView()
+    var albumHeader: NSTextField!
     var titleField: NSTextField!
     var subtitleField: NSTextField!
     var titleFontBox: NSComboBox!
@@ -29,7 +31,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         if !lib.data.albums.isEmpty {
             albumsTable.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         }
-        photosTable.reloadData()
+        collectionView.reloadData()
+        updateHeader()
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -56,107 +59,155 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         NSApp.mainMenu = main
     }
 
-    func configure(_ table: NSTableView, _ scroll: NSScrollView) {
-        table.dataSource = self
-        table.delegate = self
-        scroll.documentView = table
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
+    func updateHeader() {
+        if let i = selectedAlbumIndex {
+            let a = lib.data.albums[i]
+            albumHeader.stringValue = "\(a.name) — \(a.photos.count) foto"
+        } else {
+            albumHeader.stringValue = "Crea un album per iniziare"
+        }
+    }
+
+    func separator(_ frame: NSRect, _ mask: NSView.AutoresizingMask) -> NSBox {
+        let box = NSBox(frame: frame)
+        box.boxType = .separator
+        box.autoresizingMask = mask
+        return box
+    }
+
+    func sectionLabel(_ text: String, y: CGFloat) -> NSTextField {
+        let l = makeLabel(text, NSRect(x: 1000, y: y, width: 270, height: 18))
+        l.alignment = .left
+        l.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        l.textColor = NSColor.secondaryLabelColor
+        l.autoresizingMask = [.minXMargin, .minYMargin]
+        return l
     }
 
     func buildWindow() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Album Catalog"
-        window.minSize = NSSize(width: 1000, height: 600)
+        window.minSize = NSSize(width: 1100, height: 700)
         window.isReleasedWhenClosed = false
         let content = window.contentView!
 
-        // Elenco album
-        let albumsScroll = NSScrollView(frame: NSRect(x: 10, y: 150, width: 300, height: 600))
+        // Colonna sinistra: album
+        let albumsScroll = NSScrollView(frame: NSRect(x: 0, y: 90, width: 230, height: 710))
         albumsScroll.autoresizingMask = [.height]
+        albumsScroll.hasVerticalScroller = true
+        albumsScroll.drawsBackground = false
         let nameCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
-        nameCol.title = "Album"
-        nameCol.width = 280
+        nameCol.width = 210
         albumsTable.addTableColumn(nameCol)
-        configure(albumsTable, albumsScroll)
+        albumsTable.headerView = nil
+        albumsTable.rowHeight = 28
+        albumsTable.selectionHighlightStyle = .sourceList
+        albumsTable.dataSource = self
+        albumsTable.delegate = self
+        albumsScroll.documentView = albumsTable
         content.addSubview(albumsScroll)
 
-        content.addSubview(makeButton("Nuovo", NSRect(x: 10, y: 115, width: 66, height: 28), self, #selector(newAlbum)))
-        content.addSubview(makeButton("Rinomina", NSRect(x: 81, y: 115, width: 76, height: 28), self, #selector(renameAlbum)))
-        content.addSubview(makeButton("Elimina", NSRect(x: 162, y: 115, width: 66, height: 28), self, #selector(deleteAlbum)))
-        content.addSubview(makeButton("▲", NSRect(x: 233, y: 115, width: 36, height: 28), self, #selector(albumUp)))
-        content.addSubview(makeButton("▼", NSRect(x: 274, y: 115, width: 36, height: 28), self, #selector(albumDown)))
+        content.addSubview(makeButton("Nuovo", NSRect(x: 10, y: 52, width: 66, height: 28), self, #selector(newAlbum)))
+        content.addSubview(makeButton("Rinomina", NSRect(x: 80, y: 52, width: 76, height: 28), self, #selector(renameAlbum)))
+        content.addSubview(makeButton("Elimina", NSRect(x: 160, y: 52, width: 62, height: 28), self, #selector(deleteAlbum)))
+        content.addSubview(makeButton("▲ Sposta su", NSRect(x: 10, y: 14, width: 100, height: 28), self, #selector(albumUp)))
+        content.addSubview(makeButton("▼ Sposta giù", NSRect(x: 114, y: 14, width: 108, height: 28), self, #selector(albumDown)))
+        content.addSubview(separator(NSRect(x: 230, y: 0, width: 1, height: 800), [.height]))
 
-        // Foto dell'album
-        let photosScroll = NSScrollView(frame: NSRect(x: 320, y: 150, width: 870, height: 600))
+        // Centro: foto dell'album
+        albumHeader = makeLabel("", NSRect(x: 250, y: 752, width: 720, height: 30))
+        albumHeader.alignment = .left
+        albumHeader.font = NSFont.systemFont(ofSize: 22, weight: .semibold)
+        albumHeader.autoresizingMask = [.width, .minYMargin]
+        content.addSubview(albumHeader)
+
+        let layout = NSCollectionViewFlowLayout()
+        layout.itemSize = NSSize(width: 150, height: 170)
+        layout.sectionInset = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        layout.minimumInteritemSpacing = 12
+        layout.minimumLineSpacing = 12
+        collectionView.collectionViewLayout = layout
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.isSelectable = true
+        collectionView.allowsMultipleSelection = false
+        collectionView.backgroundColors = [NSColor.controlBackgroundColor]
+        collectionView.register(PhotoItem.self, forItemWithIdentifier: PhotoItem.identifier)
+        collectionView.autoresizingMask = [.width]
+
+        let photosScroll = NSScrollView(frame: NSRect(x: 240, y: 56, width: 740, height: 686))
         photosScroll.autoresizingMask = [.width, .height]
-        let thumbCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("thumb"))
-        thumbCol.title = "Anteprima"
-        thumbCol.width = 120
-        let cell = NSImageCell()
-        cell.imageScaling = .scaleProportionallyUpOrDown
-        thumbCol.dataCell = cell
-        let infoCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("info"))
-        infoCol.title = "Foto"
-        infoCol.width = 300
-        photosTable.addTableColumn(thumbCol)
-        photosTable.addTableColumn(infoCol)
-        photosTable.rowHeight = 90
-        configure(photosTable, photosScroll)
+        photosScroll.hasVerticalScroller = true
+        photosScroll.borderType = .bezelBorder
+        photosScroll.documentView = collectionView
         content.addSubview(photosScroll)
 
-        content.addSubview(makeButton("Aggiungi foto…", NSRect(x: 320, y: 115, width: 130, height: 28), self, #selector(addPhotos)))
-        content.addSubview(makeButton("Rimuovi", NSRect(x: 455, y: 115, width: 80, height: 28), self, #selector(removePhoto)))
-        content.addSubview(makeButton("▲ Su", NSRect(x: 540, y: 115, width: 60, height: 28), self, #selector(photoUp)))
-        content.addSubview(makeButton("▼ Giù", NSRect(x: 605, y: 115, width: 60, height: 28), self, #selector(photoDown)))
+        content.addSubview(makeButton("Aggiungi foto…", NSRect(x: 240, y: 14, width: 140, height: 28), self, #selector(addPhotos)))
+        content.addSubview(makeButton("Rimuovi", NSRect(x: 385, y: 14, width: 80, height: 28), self, #selector(removePhoto)))
+        content.addSubview(makeButton("◀ Prima", NSRect(x: 470, y: 14, width: 80, height: 28), self, #selector(photoUp)))
+        content.addSubview(makeButton("Dopo ▶", NSRect(x: 555, y: 14, width: 80, height: 28), self, #selector(photoDown)))
+        content.addSubview(separator(NSRect(x: 989, y: 0, width: 1, height: 800), [.minXMargin, .height]))
 
-        // Impostazioni del catalogo
-        content.addSubview(makeLabel("Titolo:", NSRect(x: 10, y: 72, width: 90, height: 20)))
-        titleField = NSTextField(frame: NSRect(x: 105, y: 70, width: 300, height: 24))
+        // Colonna destra: impostazioni del catalogo
+        let inspectorTitle = makeLabel("Catalogo", NSRect(x: 1000, y: 752, width: 270, height: 30))
+        inspectorTitle.alignment = .left
+        inspectorTitle.font = NSFont.systemFont(ofSize: 22, weight: .semibold)
+        inspectorTitle.autoresizingMask = [.minXMargin, .minYMargin]
+        content.addSubview(inspectorTitle)
+
+        content.addSubview(sectionLabel("TITOLO", y: 715))
+        titleField = NSTextField(frame: NSRect(x: 1000, y: 688, width: 270, height: 24))
+        titleField.autoresizingMask = [.minXMargin, .minYMargin]
         titleField.target = self
         titleField.action = #selector(settingsChanged)
         content.addSubview(titleField)
 
-        content.addSubview(makeLabel("Sottotitolo:", NSRect(x: 415, y: 72, width: 90, height: 20)))
-        subtitleField = NSTextField(frame: NSRect(x: 510, y: 70, width: 300, height: 24))
+        content.addSubview(sectionLabel("SOTTOTITOLO", y: 653))
+        subtitleField = NSTextField(frame: NSRect(x: 1000, y: 626, width: 270, height: 24))
+        subtitleField.autoresizingMask = [.minXMargin, .minYMargin]
         subtitleField.target = self
         subtitleField.action = #selector(settingsChanged)
         content.addSubview(subtitleField)
 
-        content.addSubview(makeLabel("Formato:", NSRect(x: 820, y: 72, width: 70, height: 20)))
-        formatPopup = NSPopUpButton(frame: NSRect(x: 895, y: 68, width: 160, height: 26), pullsDown: false)
-        formatPopup.addItems(withTitles: PDFExporter.formats.map { $0.name })
-        formatPopup.target = self
-        formatPopup.action = #selector(settingsChanged)
-        content.addSubview(formatPopup)
-
         let families = NSFontManager.shared.availableFontFamilies
-        content.addSubview(makeLabel("Font titoli:", NSRect(x: 10, y: 32, width: 90, height: 20)))
-        titleFontBox = NSComboBox(frame: NSRect(x: 105, y: 30, width: 300, height: 26))
+        content.addSubview(sectionLabel("FONT DEI TITOLI", y: 591))
+        titleFontBox = NSComboBox(frame: NSRect(x: 1000, y: 564, width: 270, height: 26))
+        titleFontBox.autoresizingMask = [.minXMargin, .minYMargin]
         titleFontBox.addItems(withObjectValues: families)
         titleFontBox.numberOfVisibleItems = 15
         titleFontBox.target = self
         titleFontBox.action = #selector(settingsChanged)
         content.addSubview(titleFontBox)
 
-        content.addSubview(makeLabel("Font testo:", NSRect(x: 415, y: 32, width: 90, height: 20)))
-        bodyFontBox = NSComboBox(frame: NSRect(x: 510, y: 30, width: 300, height: 26))
+        content.addSubview(sectionLabel("FONT DEL TESTO", y: 529))
+        bodyFontBox = NSComboBox(frame: NSRect(x: 1000, y: 502, width: 270, height: 26))
+        bodyFontBox.autoresizingMask = [.minXMargin, .minYMargin]
         bodyFontBox.addItems(withObjectValues: families)
         bodyFontBox.numberOfVisibleItems = 15
         bodyFontBox.target = self
         bodyFontBox.action = #selector(settingsChanged)
         content.addSubview(bodyFontBox)
 
-        content.addSubview(makeLabel("Foto/pagina:", NSRect(x: 820, y: 32, width: 70, height: 20)))
-        perPagePopup = NSPopUpButton(frame: NSRect(x: 895, y: 28, width: 70, height: 26), pullsDown: false)
+        content.addSubview(sectionLabel("FORMATO PAGINA", y: 467))
+        formatPopup = NSPopUpButton(frame: NSRect(x: 1000, y: 440, width: 270, height: 26), pullsDown: false)
+        formatPopup.autoresizingMask = [.minXMargin, .minYMargin]
+        formatPopup.addItems(withTitles: PDFExporter.formats.map { $0.name })
+        formatPopup.target = self
+        formatPopup.action = #selector(settingsChanged)
+        content.addSubview(formatPopup)
+
+        content.addSubview(sectionLabel("FOTO PER PAGINA", y: 405))
+        perPagePopup = NSPopUpButton(frame: NSRect(x: 1000, y: 378, width: 270, height: 26), pullsDown: false)
+        perPagePopup.autoresizingMask = [.minXMargin, .minYMargin]
         perPagePopup.addItems(withTitles: ["1", "2", "4", "6"])
         perPagePopup.target = self
         perPagePopup.action = #selector(settingsChanged)
         content.addSubview(perPagePopup)
 
-        let export = makeButton("Esporta PDF…", NSRect(x: 1040, y: 28, width: 150, height: 32), self, #selector(exportPDF))
+        let export = makeButton("Esporta PDF…", NSRect(x: 1000, y: 14, width: 270, height: 36), self, #selector(exportPDF))
+        export.autoresizingMask = [.minXMargin]
         export.keyEquivalent = "\r"
         content.addSubview(export)
 
@@ -194,32 +245,37 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        if tableView === albumsTable { return lib.data.albums.count }
-        if let i = selectedAlbumIndex { return lib.data.albums[i].photos.count }
-        return 0
+        return lib.data.albums.count
     }
 
     func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any? {
-        if tableView === albumsTable {
-            guard row < lib.data.albums.count else { return nil }
-            let a = lib.data.albums[row]
-            return "\(row + 1). \(a.name)  (\(a.photos.count))"
-        }
-        guard let i = selectedAlbumIndex, row < lib.data.albums[i].photos.count else { return nil }
-        let p = lib.data.albums[i].photos[row]
-        if tableColumn?.identifier.rawValue == "thumb" { return thumbnail(p.id) }
-        return "Foto \(row + 1)"
+        guard row < lib.data.albums.count else { return nil }
+        let a = lib.data.albums[row]
+        return "\(row + 1). \(a.name)  (\(a.photos.count))"
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if (notification.object as AnyObject) === albumsTable {
-            photosTable.reloadData()
+        collectionView.reloadData()
+        updateHeader()
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+        guard let i = selectedAlbumIndex else { return 0 }
+        return lib.data.albums[i].photos.count
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+        let item = collectionView.makeItem(withIdentifier: PhotoItem.identifier, for: indexPath)
+        if let i = selectedAlbumIndex, indexPath.item < lib.data.albums[i].photos.count {
+            item.imageView?.image = thumbnail(lib.data.albums[i].photos[indexPath.item].id)
+            item.textField?.stringValue = "\(indexPath.item + 1)"
         }
+        return item
     }
 
     func thumbnail(_ id: String) -> NSImage? {
         if let t = thumbs[id] { return t }
-        guard let cg = ImageTools.load(lib.photoURL(id), maxPixel: 200) else { return nil }
+        guard let cg = ImageTools.load(lib.photoURL(id), maxPixel: 260) else { return nil }
         let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         thumbs[id] = img
         return img
@@ -231,7 +287,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         if let i = index, i >= 0, i < lib.data.albums.count {
             albumsTable.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false)
         }
-        photosTable.reloadData()
+        collectionView.reloadData()
+        updateHeader()
     }
 
     // MARK: - Album
@@ -339,10 +396,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         reloadAll(selectAlbum: ai)
     }
 
+    var selectedPhotoIndex: Int? {
+        return collectionView.selectionIndexPaths.first?.item
+    }
+
     @objc func removePhoto() {
-        guard let ai = selectedAlbumIndex else { return }
-        let r = photosTable.selectedRow
-        guard r >= 0, r < lib.data.albums[ai].photos.count else { return }
+        guard let ai = selectedAlbumIndex, let r = selectedPhotoIndex,
+            r < lib.data.albums[ai].photos.count else { return }
         let p = lib.data.albums[ai].photos.remove(at: r)
         try? FileManager.default.removeItem(at: lib.photoURL(p.id))
         thumbs[p.id] = nil
@@ -350,13 +410,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
     }
 
     func movePhoto(_ delta: Int) {
-        guard let ai = selectedAlbumIndex else { return }
-        let r = photosTable.selectedRow
+        guard let ai = selectedAlbumIndex, let r = selectedPhotoIndex else { return }
         let j = r + delta
-        guard r >= 0, j >= 0, j < lib.data.albums[ai].photos.count else { return }
+        guard j >= 0, j < lib.data.albums[ai].photos.count else { return }
         lib.data.albums[ai].photos.swapAt(r, j)
         reloadAll(selectAlbum: ai)
-        photosTable.selectRowIndexes(IndexSet(integer: j), byExtendingSelection: false)
+        collectionView.selectionIndexPaths = [IndexPath(item: j, section: 0)]
     }
 
     @objc func photoUp() { movePhoto(-1) }
