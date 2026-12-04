@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Album Catalog</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1a1717">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&family=Cormorant+Garamond:wght@400;600&family=EB+Garamond&family=Lora&family=Libre+Baskerville&family=Cinzel&family=Montserrat&family=Josefin+Sans&family=Special+Elite&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <h2>Album</h2>
+    <ul id="albums"></ul>
+    <div class="row">
+      <button id="album-new">Nuovo</button>
+      <button id="album-rename">Rinomina</button>
+      <button id="album-delete">Elimina</button>
+    </div>
+    <div class="row">
+      <button id="album-up">▲ Sposta su</button>
+      <button id="album-down">▼ Sposta giù</button>
+    </div>
+  </aside>
+
+  <main id="center">
+    <h1 id="album-title">Crea un album per iniziare</h1>
+    <div id="grid"></div>
+    <div class="row">
+      <button id="photo-add" class="primary">Aggiungi foto…</button>
+      <button id="photo-remove">Rimuovi</button>
+      <button id="photo-prev">◀ Prima</button>
+      <button id="photo-next">Dopo ▶</button>
+      <input id="file" type="file" accept="image/*" multiple hidden>
+    </div>
+  </main>
+
+  <aside id="inspector">
+    <h1>Catalogo</h1>
+    <label>Titolo<input id="s-title" type="text"></label>
+    <label>Sottotitolo<input id="s-subtitle" type="text"></label>
+    <label>Font dei titoli<select id="s-titleFont"></select></label>
+    <label>Font del testo<select id="s-bodyFont"></select></label>
+    <label>Formato pagina<select id="s-format"></select></label>
+    <label>Foto per pagina
+      <select id="s-perPage"><option>1</option><option>2</option><option>4</option><option>6</option></select>
+    </label>
+    <div class="grow"></div>
+    <div id="progress" hidden></div>
+    <button id="export" class="primary big">Esporta PDF…</button>
+  </aside>
+</div>
+
+<div id="editor" hidden>
+  <div class="panel">
+    <div class="panel-head"><strong id="ed-title"></strong><span id="ed-note"></span></div>
+    <div class="panel-body">
+      <div id="ed-left"><canvas id="ed-src"></canvas></div>
+      <div id="ed-right"><canvas id="ed-prev"></canvas></div>
+    </div>
+    <div class="panel-foot">
+      <button id="ed-detect">Rileva angoli</button>
+      <button id="ed-rotl">↺</button>
+      <button id="ed-rotr">↻</button>
+      <button id="ed-faces">Orienta con i volti</button>
+      <span class="hint">Trascina i 4 punti sugli angoli della foto.</span>
+      <span class="grow"></span>
+      <button id="ed-skip">Salta</button>
+      <button id="ed-save" class="primary">Salva nell'album</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

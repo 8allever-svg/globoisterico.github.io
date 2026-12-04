@@ -76,7 +76,7 @@ final class PDFExporter {
         let rowsPerIndexPage = max(1, Int((page.height - 220) / 30))
         let indexPages = max(1, (data.albums.count + rowsPerIndexPage - 1) / rowsPerIndexPage)
         var starts = [Int]()
-        var next = 2 + indexPages + 1
+        var next = 2 + indexPages
         for a in data.albums {
             starts.append(next)
             next += 1 + pages(for: a)
